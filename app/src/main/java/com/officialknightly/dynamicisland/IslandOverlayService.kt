@@ -1,0 +1,284 @@
+package com.officialknightly.dynamicisland
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.IBinder
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.app.NotificationCompat
+import kotlin.math.abs
+
+class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChangeListener {
+    private lateinit var windowManager: WindowManager
+    private lateinit var preferences: SharedPreferences
+    private var islandView: View? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+    private var expanded = false
+    private var dragX = 0f
+    private var dragY = 0f
+    private var startX = 0
+    private var startY = 0
+    private var dragged = false
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        preferences = getSharedPreferences("island_studio", Context.MODE_PRIVATE)
+        preferences.registerOnSharedPreferenceChangeListener(this)
+        createNotificationChannel()
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        renderIsland()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        renderIsland()
+        return START_STICKY
+    }
+
+    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
+        if (key != "running") renderIsland()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun renderIsland() {
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+        removeIsland()
+        val style = IslandStyle.load(this)
+        val accent = parseColor(style.accentHex, 0xFFB8FF65.toInt())
+        val bg = parseColor(style.backgroundHex, 0xFF090B10.toInt())
+        val width = dp(style.widthDp + if (expanded) 42 else 0)
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(bg, darken(bg))
+            ).apply {
+                cornerRadius = dp(if (expanded) style.radiusDp + 8 else style.radiusDp).toFloat()
+                setStroke(dp(1), (accent and 0x00FFFFFF) or 0x66000000)
+            }
+            elevation = dp(12).toFloat()
+        }
+
+        val line = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val icon = TextView(this).apply {
+            text = style.icon
+            textSize = 18f
+            setTextColor(accent)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, dp(10), 0)
+        }
+        val copy = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = style.title
+            textSize = 12f
+            setTextColor(0xFFF7F8F5.toInt())
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+        }
+        val subtitle = TextView(this).apply {
+            text = style.subtitle
+            textSize = 9f
+            setTextColor(0xFF9CA39C.toInt())
+            maxLines = 1
+        }
+        copy.addView(title)
+        copy.addView(subtitle, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(2) })
+        line.addView(icon)
+        line.addView(copy, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val value = TextView(this).apply {
+            text = style.value
+            textSize = 11f
+            setTextColor(accent)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(8), 0, 0, 0)
+        }
+        line.addView(value)
+        pill.addView(line, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
+        if (expanded) {
+            val detail = TextView(this).apply {
+                text = "ISLAND STUDIO  ·  ${style.mode.uppercase()}\nDrag to reposition  •  Tap to collapse"
+                textSize = 9f
+                setLineSpacing(dp(3).toFloat(), 1f)
+                setTextColor(0xFF9CA39C.toInt())
+                setPadding(dp(28), dp(10), dp(4), dp(2))
+            }
+            pill.addView(detail)
+            val track = View(this).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(accent)
+                }
+            }
+            pill.addView(track, LinearLayout.LayoutParams(dp(120), dp(3)).apply {
+                leftMargin = dp(28)
+                topMargin = dp(7)
+            })
+        }
+
+        pill.contentDescription = "Dynamic Island. ${style.title}. Tap to expand or collapse."
+        pill.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragX = event.rawX
+                    dragY = event.rawY
+                    startX = layoutParams?.x ?: 0
+                    startY = layoutParams?.y ?: dp(12)
+                    dragged = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - dragX).toInt()
+                    val dy = (event.rawY - dragY).toInt()
+                    if (abs(dx) + abs(dy) > dp(7)) dragged = true
+                    if (dragged) {
+                        layoutParams?.let {
+                            it.x = startX + dx
+                            it.y = (startY + dy).coerceAtLeast(0)
+                            try { windowManager.updateViewLayout(pill, it) } catch (_: Exception) { }
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!dragged) {
+                        expanded = !expanded
+                        pill.animate().scaleX(1.06f).scaleY(1.06f)
+                            .setDuration(style.durationMs.toLong().coerceIn(180L, 1000L))
+                            .withEndAction {
+                                pill.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                                renderIsland()
+                            }.start()
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+
+        val params = WindowManager.LayoutParams(
+            width,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(12)
+        }
+        try {
+            windowManager.addView(pill, params)
+            islandView = pill
+            layoutParams = params
+        } catch (_: Exception) {
+            stopSelf()
+        }
+    }
+
+    private fun removeIsland() {
+        islandView?.let {
+            try { windowManager.removeView(it) } catch (_: Exception) { }
+        }
+        islandView = null
+        layoutParams = null
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID, getString(R.string.overlay_channel), NotificationManager.IMPORTANCE_LOW
+            ).apply { description = "Controls the active floating island" }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val openApp = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, IslandOverlayService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("Island Studio is active")
+            .setContentText("Your floating island is running. Tap Stop to dismiss it.")
+            .setContentIntent(openApp)
+            .setOngoing(true)
+            .addAction(0, "Stop island", stop)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun parseColor(value: String, fallback: Int): Int =
+        try { android.graphics.Color.parseColor(value) } catch (_: Exception) { fallback }
+    private fun darken(color: Int): Int = android.graphics.Color.rgb(
+        (android.graphics.Color.red(color) * 0.72f).toInt(),
+        (android.graphics.Color.green(color) * 0.72f).toInt(),
+        (android.graphics.Color.blue(color) * 0.72f).toInt()
+    )
+
+    override fun onDestroy() {
+        preferences.unregisterOnSharedPreferenceChangeListener(this)
+        removeIsland()
+        IslandStyle.setRunning(this, false)
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        private const val CHANNEL_ID = "dynamic_island_overlay"
+        private const val NOTIFICATION_ID = 7412
+        private const val ACTION_STOP = "com.officialknightly.dynamicisland.STOP"
+    }
+}
