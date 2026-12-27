@@ -273,6 +273,18 @@ private fun HomeScreen(
             }
         }
 
+        val context = LocalContext.current
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
+            Column(Modifier.fillMaxWidth().padding(17.dp)) {
+                Text("LIVE ACTIVITY", color = Lime, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                Text("Calls & music", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Enable notification access to detect call and media sessions. Android may limit what apps share.",
+                    color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+                TextButton(onClick = {
+                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }) { Text("Open notification access  ↗", color = Lime) }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SmallActionCard("✦", "Customize", "Open the studio", Modifier.weight(1f), onStudio)
             SmallActionCard("◌", "Motion", "Keyframes & blur", Modifier.weight(1f), onStudio)
