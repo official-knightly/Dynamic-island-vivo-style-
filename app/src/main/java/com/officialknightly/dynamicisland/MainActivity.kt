@@ -7,10 +7,8 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -49,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -70,6 +69,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,6 +87,8 @@ private val Panel2 = Color(0xFF1A202B)
 private val Lime = Color(0xFFB8FF65)
 private val Muted = Color(0xFF929BAA)
 private val White = Color(0xFFF4F7F2)
+
+private data class IslandKeyframe(val position: Int, val scale: Float, val blur: Float)
 
 @Composable
 private fun IslandStudioApp() {
@@ -299,9 +303,15 @@ private fun StudioScreen(
     onPlayChange: (Boolean) -> Unit,
     onApply: () -> Unit
 ) {
-    val frames = remember { mutableStateListOf(0, 50, 100) }
+    val frames = remember {
+        mutableStateListOf(
+            IslandKeyframe(0, 0.92f, 0f),
+            IslandKeyframe(50, 1.06f, 5f),
+            IslandKeyframe(100, 1f, 0f)
+        )
+    }
     var selectedFrame by remember { mutableIntStateOf(50) }
-    var frameScale by remember { mutableStateOf(1f) }
+    val selected = frames.firstOrNull { it.position == selectedFrame } ?: frames.first()
 
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Card(
@@ -316,7 +326,7 @@ private fun StudioScreen(
                     StatusPill("EDITING", Lime)
                 }
                 Spacer(Modifier.height(10.dp))
-                IslandPreview(style, playing, frameScale)
+                IslandPreview(style, playing, selected.scale, selected.blur, frames.toList())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     Button(
@@ -381,32 +391,39 @@ private fun StudioScreen(
             }
             Text("KEYFRAME TIMELINE", color = Muted, fontSize = 9.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 frames.forEach { frame ->
                     FilterChip(
-                        selected = selectedFrame == frame,
-                        onClick = {
-                            selectedFrame = frame
-                            frameScale = when (frame) { 0 -> 0.92f; 100 -> 1.02f; else -> 1f }
-                        },
-                        label = { Text("${frame}%", fontSize = 10.sp) }
+                        selected = selectedFrame == frame.position,
+                        onClick = { selectedFrame = frame.position },
+                        label = { Text("${frame.position}%", fontSize = 10.sp) }
                     )
                 }
                 TextButton(onClick = {
-                    val next = (0..100 step 5).firstOrNull { candidate -> candidate !in frames }
+                    val next = (5..95 step 5).firstOrNull { candidate ->
+                        frames.none { it.position == candidate }
+                    }
                     if (next != null) {
-                        frames.add(next)
-                        frames.sort()
+                        frames.add(IslandKeyframe(next, 1f, 0f))
+                        frames.sortBy { it.position }
                         selectedFrame = next
-                        frameScale = 1.08f
                     }
                 }, contentPadding = PaddingValues(horizontal = 5.dp)) {
                     Text("+ Keyframe", color = Lime, fontSize = 10.sp)
                 }
             }
-            SliderSetting("Selected frame scale", frameScale, 0.8f..1.2f,
-                "${(frameScale * 100).toInt()}%") { frameScale = it }
-            Text("Frame at ${selectedFrame}% · ${frames.size} keyframes. Play to preview a smooth pulse with your blur setting.",
+            SliderSetting("Frame scale", selected.scale, 0.8f..1.2f,
+                "${(selected.scale * 100).toInt()}%") { value ->
+                val index = frames.indexOfFirst { it.position == selectedFrame }
+                if (index >= 0) frames[index] = frames[index].copy(scale = value)
+            }
+            SliderSetting("Frame blur", selected.blur, 0f..12f,
+                "${selected.blur.toInt()} dp") { value ->
+                val index = frames.indexOfFirst { it.position == selectedFrame }
+                if (index >= 0) frames[index] = frames[index].copy(blur = value)
+            }
+            Text("Frame at ${selectedFrame}% · ${frames.size} keyframes. Play to interpolate scale and blur between every marker.",
                 color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
         }
 
@@ -452,17 +469,52 @@ private fun PresetsScreen(selected: String, onSelect: (IslandStyle) -> Unit) {
 }
 
 @Composable
-private fun IslandPreview(style: IslandStyle, playing: Boolean, scale: Float = 1f) {
-    val transition = rememberInfiniteTransition(label = "islandPreview")
-    val pulse by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (playing) 1.045f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(style.durationMs.coerceIn(250, 1600)),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
+private fun IslandPreview(
+    style: IslandStyle,
+    playing: Boolean,
+    scale: Float = 1f,
+    frameBlur: Float = 0f,
+    keyframes: List<IslandKeyframe> = listOf(
+        IslandKeyframe(0, 0.96f, 0f),
+        IslandKeyframe(50, 1.045f, 2f),
+        IslandKeyframe(100, 1f, 0f)
     )
+) {
+    val orderedFrames = keyframes.sortedBy { it.position }
+    val scaleAnim = remember { Animatable(scale) }
+    val blurAnim = remember { Animatable(frameBlur) }
+
+    LaunchedEffect(playing, orderedFrames, style.durationMs, scale, frameBlur, style.motionBlurDp) {
+        if (playing && orderedFrames.size > 1) {
+            while (isActive) {
+                val first = orderedFrames.first()
+                scaleAnim.snapTo(first.scale)
+                blurAnim.snapTo((first.blur + style.motionBlurDp).coerceIn(0f, 16f))
+                orderedFrames.zipWithNext().forEach { (from, to) ->
+                    val portion = ((to.position - from.position).coerceAtLeast(1)) / 100f
+                    val segmentMs = (style.durationMs * portion).toInt().coerceAtLeast(90)
+                    coroutineScope {
+                        launch {
+                            scaleAnim.animateTo(
+                                to.scale,
+                                tween(segmentMs, easing = FastOutSlowInEasing)
+                            )
+                        }
+                        launch {
+                            blurAnim.animateTo(
+                                (to.blur + style.motionBlurDp).coerceIn(0f, 16f),
+                                tween(segmentMs, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            scaleAnim.animateTo(scale, tween(180))
+            blurAnim.animateTo((frameBlur + style.motionBlurDp).coerceIn(0f, 16f), tween(180))
+        }
+    }
+
     Box(
         Modifier.fillMaxWidth().height(158.dp).clip(RoundedCornerShape(19.dp))
             .background(Brush.radialGradient(listOf(Color(0xFF283342), Color(0xFF111720), Color(0xFF0D1118)))),
@@ -479,8 +531,11 @@ private fun IslandPreview(style: IslandStyle, playing: Boolean, scale: Float = 1
             Row(
                 Modifier.widthIn(max = 320.dp).width(style.widthDp.coerceAtMost(320).dp)
                     .height(style.heightDp.coerceIn(48, 100).dp)
-                    .graphicsLayer { scaleX = pulse * scale; scaleY = pulse * scale }
-                    .blur(if (playing) style.motionBlurDp.coerceIn(0, 12).dp else 0.dp)
+                    .graphicsLayer {
+                        scaleX = scaleAnim.value
+                        scaleY = scaleAnim.value
+                    }
+                    .blur(blurAnim.value.dp)
                     .shadow(14.dp, RoundedCornerShape(style.radiusDp.dp))
                     .clip(RoundedCornerShape(style.radiusDp.dp))
                     .background(Brush.horizontalGradient(listOf(uiColor(style.backgroundHex), Color(0xFF181D24))))
