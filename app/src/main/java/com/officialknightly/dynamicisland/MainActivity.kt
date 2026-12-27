@@ -339,6 +339,7 @@ private fun StudioScreen(
         }
 
         EditorCard("CONTENT", "Make the island say what you want.") {
+            Text("Live battery: use {battery} for percentage and {charge} for charging status. Preview uses sample values.", color = Muted, fontSize = 11.sp)
             EditorField("Icon / emoji", style.icon) { onStyleChange(style.copy(icon = it)) }
             EditorField("Headline", style.title) { onStyleChange(style.copy(title = it)) }
             EditorField("Supporting text", style.subtitle) { onStyleChange(style.copy(subtitle = it)) }
@@ -551,13 +552,13 @@ private fun IslandPreview(
                 Text(style.icon, color = uiColor(style.accentHex), fontSize = 18.sp)
                 Spacer(Modifier.width(9.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(style.title.ifBlank { "Your island" }, color = White,
+                    Text(previewText(style.title).ifBlank { "Your island" }, color = White,
                         fontWeight = FontWeight.Bold, fontSize = 10.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(style.subtitle, color = Muted, fontSize = 8.sp,
+                    Text(previewText(style.subtitle), color = Muted, fontSize = 8.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(style.value, color = uiColor(style.accentHex), fontSize = 9.sp,
+                Text(previewText(style.value), color = uiColor(style.accentHex), fontSize = 9.sp,
                     fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(20.dp))
@@ -644,3 +645,5 @@ private fun uiColor(hex: String): Color = try {
 } catch (_: Exception) {
     Lime
 }
+
+private fun previewText(text: String): String = text.replace("{battery}", "34%").replace("{charge}", "Charging")
