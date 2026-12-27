@@ -38,6 +38,23 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
     private var motion: android.animation.ValueAnimator? = null
     private var savedX = 0
     private var savedY = -1
+    private var batteryLevel = -1
+    private var charging = false
+    private val batteryReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+            val status = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+            val percent = if (level >= 0 && scale > 0) level * 100 / scale else -1
+            val active = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == android.os.BatteryManager.BATTERY_STATUS_FULL
+            if (percent != batteryLevel || active != charging) {
+                batteryLevel = percent
+                charging = active
+                if (::preferences.isInitialized && IslandStyle.load(this@IslandOverlayService).mode == "Charging") renderIsland()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -55,6 +72,7 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        registerReceiver(batteryReceiver, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         renderIsland()
     }
 
@@ -79,6 +97,9 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
         }
         removeIsland()
         val style = IslandStyle.load(this)
+        fun liveText(text: String): String = text
+            .replace("{battery}", if (batteryLevel >= 0) "$batteryLevel%" else "—")
+            .replace("{charge}", if (charging) "Charging" else "Not charging")
         val accent = parseColor(style.accentHex, 0xFFB8FF65.toInt())
         val bg = parseColor(style.backgroundHex, 0xFF090B10.toInt())
         val width = dp(style.widthDp + if (expanded) 42 else 0)
@@ -112,14 +133,14 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = style.title
+            text = liveText(style.title)
             textSize = 12f
             setTextColor(0xFFF7F8F5.toInt())
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
         }
         val subtitle = TextView(this).apply {
-            text = style.subtitle
+            text = liveText(style.subtitle)
             textSize = 9f
             setTextColor(0xFF9CA39C.toInt())
             maxLines = 1
@@ -131,7 +152,7 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
         line.addView(icon)
         line.addView(copy, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val value = TextView(this).apply {
-            text = style.value
+            text = liveText(style.value)
             textSize = 11f
             setTextColor(accent)
             setTypeface(typeface, Typeface.BOLD)
@@ -304,6 +325,7 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
     )
 
     override fun onDestroy() {
+        try { unregisterReceiver(batteryReceiver) } catch (_: IllegalArgumentException) { }
         preferences.unregisterOnSharedPreferenceChangeListener(this)
         removeIsland()
         IslandStyle.setRunning(this, false)
