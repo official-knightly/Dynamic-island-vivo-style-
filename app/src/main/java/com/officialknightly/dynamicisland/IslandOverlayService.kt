@@ -35,6 +35,9 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
     private var startX = 0
     private var startY = 0
     private var dragged = false
+    private var motion: android.animation.ValueAnimator? = null
+    private var savedX = 0
+    private var savedY = -1
 
     override fun onCreate() {
         super.onCreate()
@@ -135,6 +138,7 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
             setPadding(dp(8), 0, 0, 0)
         }
         line.addView(value)
+        pill.minimumHeight = dp(style.heightDp.coerceIn(48, 100))
         pill.addView(line, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
@@ -179,6 +183,8 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
                         layoutParams?.let {
                             it.x = startX + dx
                             it.y = (startY + dy).coerceAtLeast(0)
+                            savedX = it.x
+                            savedY = it.y
                             try { windowManager.updateViewLayout(pill, it) } catch (_: Exception) { }
                         }
                     }
@@ -189,10 +195,7 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
                         expanded = !expanded
                         pill.animate().scaleX(1.06f).scaleY(1.06f)
                             .setDuration(style.durationMs.toLong().coerceIn(180L, 1000L))
-                            .withEndAction {
-                                pill.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
-                                renderIsland()
-                            }.start()
+                            .withEndAction { renderIsland() }.start()
                     }
                     true
                 }
@@ -210,18 +213,51 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(12)
+            x = savedX
+            y = if (savedY >= 0) savedY else dp(12)
         }
         try {
             windowManager.addView(pill, params)
             islandView = pill
             layoutParams = params
+            animateIsland(pill, style)
         } catch (_: Exception) {
             stopSelf()
         }
     }
 
+    private fun animateIsland(view: View, style: IslandStyle) {
+        val frames = style.frames.sortedBy { it.position }
+        if (frames.size < 2) return
+        motion?.cancel()
+        val animator = android.animation.ValueAnimator.ofFloat(0f, 100f)
+        motion = animator
+        animator.duration = style.durationMs.toLong().coerceIn(250L, 1600L)
+        animator.interpolator = android.view.animation.LinearInterpolator()
+        animator.addUpdateListener { a ->
+            val t = a.animatedValue as Float
+            val end = frames.indexOfFirst { it.position >= t }.let { if (it < 0) frames.lastIndex else it }
+            val b = frames[end]
+            val first = frames[(end - 1).coerceAtLeast(0)]
+            val fraction = ((t - first.position) / (b.position - first.position).coerceAtLeast(1)).coerceIn(0f, 1f)
+            val eased = fraction * fraction * (3f - 2f * fraction)
+            val scale = first.scale + (b.scale - first.scale) * eased
+            view.scaleX = scale
+            view.scaleY = scale
+            if (Build.VERSION.SDK_INT >= 31) {
+                val blur = (first.blur + (b.blur - first.blur) * eased + style.motionBlurDp).coerceIn(0f, 16f)
+                view.setRenderEffect(if (blur > 0.1f) android.graphics.RenderEffect.createBlurEffect(
+                    blur * resources.displayMetrics.density, blur * resources.displayMetrics.density,
+                    android.graphics.Shader.TileMode.CLAMP
+                ) else null)
+            }
+        }
+        animator.start()
+    }
+
     private fun removeIsland() {
+        motion?.cancel()
+        motion = null
         islandView?.let {
             try { windowManager.removeView(it) } catch (_: Exception) { }
         }
