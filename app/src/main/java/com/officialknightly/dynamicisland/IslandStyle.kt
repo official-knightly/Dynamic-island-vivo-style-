@@ -2,6 +2,10 @@ package com.officialknightly.dynamicisland
 
 import android.content.Context
 
+data class IslandKeyframe(val position: Int, val scale: Float, val blur: Float)
+
+val defaultFrames = listOf(IslandKeyframe(0, 0.92f, 0f), IslandKeyframe(50, 1.06f, 5f), IslandKeyframe(100, 1f, 0f))
+
 data class IslandStyle(
     val mode: String = "Charging",
     val title: String = "Charging",
@@ -14,7 +18,8 @@ data class IslandStyle(
     val heightDp: Int = 66,
     val radiusDp: Int = 40,
     val motionBlurDp: Int = 0,
-    val durationMs: Int = 720
+    val durationMs: Int = 720,
+    val frames: List<IslandKeyframe> = defaultFrames
 ) {
     companion object {
         private const val PREFS = "island_studio"
@@ -33,7 +38,15 @@ data class IslandStyle(
                 heightDp = p.getInt("height", 66),
                 radiusDp = p.getInt("radius", 40),
                 motionBlurDp = p.getInt("blur", 0),
-                durationMs = p.getInt("duration", 720)
+                durationMs = p.getInt("duration", 720),
+                frames = p.getString("frames", null)?.split(";")?.mapNotNull { entry ->
+                    val parts = entry.split(",")
+                    val pos = parts.getOrNull(0)?.toIntOrNull()
+                    val scale = parts.getOrNull(1)?.toFloatOrNull()
+                    val blur = parts.getOrNull(2)?.toFloatOrNull()
+                    if (pos != null && scale != null && blur != null && pos in 0..100 && scale in 0.8f..1.2f && blur in 0f..12f)
+                        IslandKeyframe(pos, scale, blur) else null
+                }?.takeIf { it.size >= 2 } ?: defaultFrames
             )
         }
 
@@ -51,6 +64,7 @@ data class IslandStyle(
                 .putInt("radius", style.radiusDp)
                 .putInt("blur", style.motionBlurDp)
                 .putInt("duration", style.durationMs)
+                .putString("frames", style.frames.joinToString(";") { "${it.position},${it.scale},${it.blur}" })
                 .apply()
         }
 
