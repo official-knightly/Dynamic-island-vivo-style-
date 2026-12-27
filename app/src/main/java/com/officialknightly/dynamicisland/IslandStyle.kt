@@ -9,9 +9,9 @@ val defaultFrames = listOf(IslandKeyframe(0, 0.92f, 0f), IslandKeyframe(50, 1.06
 data class IslandStyle(
     val mode: String = "Charging",
     val title: String = "Charging",
-    val subtitle: String = "Fast charging · 34%",
+    val subtitle: String = "{charge} · {battery}",
     val icon: String = "⚡",
-    val value: String = "00:59",
+    val value: String = "{battery}",
     val accentHex: String = "#B8FF65",
     val backgroundHex: String = "#090B10",
     val widthDp: Int = 232,
@@ -29,9 +29,9 @@ data class IslandStyle(
             return IslandStyle(
                 mode = p.getString("mode", "Charging") ?: "Charging",
                 title = p.getString("title", "Charging") ?: "Charging",
-                subtitle = p.getString("subtitle", "Fast charging · 34%") ?: "",
+                subtitle = p.getString("subtitle", "{charge} · {battery}") ?: "",
                 icon = p.getString("icon", "⚡") ?: "✦",
-                value = p.getString("value", "00:59") ?: "",
+                value = p.getString("value", "{battery}") ?: "",
                 accentHex = p.getString("accent", "#B8FF65") ?: "#B8FF65",
                 backgroundHex = p.getString("background", "#090B10") ?: "#090B10",
                 widthDp = p.getInt("width", 232),
@@ -83,8 +83,8 @@ data class IslandPreset(val name: String, val description: String, val style: Is
 
 val islandPresets = listOf(
     IslandPreset("Charging", "Battery and charge progress", IslandStyle(
-        mode = "Charging", title = "Charging", subtitle = "Fast charging · 34%",
-        icon = "⚡", value = "00:59", accentHex = "#B8FF65"
+        mode = "Charging", title = "Charging", subtitle = "{charge} · {battery}",
+        icon = "⚡", value = "{battery}", accentHex = "#B8FF65"
     )),
     IslandPreset("Music", "Now playing with live controls", IslandStyle(
         mode = "Music", title = "Now playing", subtitle = "Midnight City · M83",
