@@ -72,6 +72,7 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        IslandEvents.changed = { renderIsland() }
         registerReceiver(batteryReceiver, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         renderIsland()
     }
@@ -96,7 +97,14 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
             return
         }
         removeIsland()
-        val style = IslandStyle.load(this)
+        val configured = IslandStyle.load(this)
+        val event = IslandEvents.current
+        val style = if (event != null) {
+            val preset = islandPresets.firstOrNull { it.name == event.kind }?.style ?: configured
+            preset.copy(title = event.title, subtitle = event.detail, value = event.value)
+        } else if (configured.mode == "Charging" && !charging) {
+            configured.copy(title = "Island ready", subtitle = "Waiting for activity", value = "{battery}", icon = "◉")
+        } else configured
         fun liveText(text: String): String = text
             .replace("{battery}", if (batteryLevel >= 0) "$batteryLevel%" else "—")
             .replace("{charge}", if (charging) "Charging" else "Not charging")
@@ -326,6 +334,7 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
 
     override fun onDestroy() {
         try { unregisterReceiver(batteryReceiver) } catch (_: IllegalArgumentException) { }
+        IslandEvents.changed = null
         preferences.unregisterOnSharedPreferenceChangeListener(this)
         removeIsland()
         IslandStyle.setRunning(this, false)
