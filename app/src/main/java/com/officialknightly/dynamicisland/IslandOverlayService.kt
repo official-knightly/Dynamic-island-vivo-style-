@@ -129,7 +129,11 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val icon = TextView(this).apply {
+        val icon: View = if (style.mode in listOf("Charging", "Call", "Music") && style.title != "Island ready") {
+            ActivityGlyph(this, style.mode, accent).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(32)).apply { rightMargin = dp(9) }
+            }
+        } else TextView(this).apply {
             text = style.icon
             textSize = 18f
             setTextColor(accent)
@@ -347,5 +351,46 @@ class IslandOverlayService : Service(), SharedPreferences.OnSharedPreferenceChan
         private const val CHANNEL_ID = "dynamic_island_overlay"
         private const val NOTIFICATION_ID = 7412
         private const val ACTION_STOP = "com.officialknightly.dynamicisland.STOP"
+    }
+}
+
+/** Small, resolution-independent activity marks. */
+private class ActivityGlyph(context: Context, private val kind: String, private val tint: Int) : View(context) {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        canvas.save()
+        canvas.scale(w / 34f, h / 32f)
+        paint.color = tint
+        paint.style = android.graphics.Paint.Style.FILL
+        when (kind) {
+            "Charging" -> {
+                canvas.drawRoundRect(2f, 8f, 29f, 24f, 5f, 5f, paint)
+                canvas.drawRoundRect(29f, 13f, 32f, 19f, 1f, 1f, paint)
+                val bolt = android.graphics.Path().apply {
+                    moveTo(18f, 9f); lineTo(11f, 17f); lineTo(16f, 17f)
+                    lineTo(14f, 23f); lineTo(23f, 14f); lineTo(18f, 14f); close()
+                }
+                paint.color = 0xFF090B10.toInt()
+                canvas.drawPath(bolt, paint)
+            }
+            "Music" -> {
+                val heights = floatArrayOf(8f, 16f, 24f, 13f, 19f)
+                heights.forEachIndexed { i, v ->
+                    val x = 2f + i * 6f
+                    canvas.drawRoundRect(x, 16f - v / 2, x + 3f, 16f + v / 2, 2f, 2f, paint)
+                }
+            }
+            "Call" -> {
+                canvas.drawCircle(17f, 16f, 13f, paint)
+                paint.color = 0xFF090B10.toInt()
+                paint.textSize = 17f
+                paint.textAlign = android.graphics.Paint.Align.CENTER
+                canvas.drawText("☎", 17f, 22f, paint)
+            }
+        }
+        canvas.restore()
     }
 }
