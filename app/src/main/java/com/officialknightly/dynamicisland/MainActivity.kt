@@ -88,7 +88,6 @@ private val Lime = Color(0xFFB8FF65)
 private val Muted = Color(0xFF929BAA)
 private val White = Color(0xFFF4F7F2)
 
-private data class IslandKeyframe(val position: Int, val scale: Float, val blur: Float)
 
 @Composable
 private fun IslandStudioApp() {
@@ -237,7 +236,7 @@ private fun HomeScreen(
                     StatusPill(if (running) "OVERLAY ON" else "PREVIEW", if (running) Lime else Color(0xFFB69BFF))
                 }
                 Spacer(Modifier.height(14.dp))
-                IslandPreview(style = style, playing = true, scale = 1f)
+                IslandPreview(style = style, playing = true, scale = 1f, keyframes = style.frames)
                 Spacer(Modifier.height(12.dp))
                 Text("This is how your island will look over your apps.",
                     color = Muted, fontSize = 11.sp)
@@ -303,13 +302,7 @@ private fun StudioScreen(
     onPlayChange: (Boolean) -> Unit,
     onApply: () -> Unit
 ) {
-    val frames = remember {
-        mutableStateListOf(
-            IslandKeyframe(0, 0.92f, 0f),
-            IslandKeyframe(50, 1.06f, 5f),
-            IslandKeyframe(100, 1f, 0f)
-        )
-    }
+    val frames = style.frames
     var selectedFrame by remember { mutableIntStateOf(50) }
     val selected = frames.firstOrNull { it.position == selectedFrame } ?: frames.first()
 
@@ -405,8 +398,7 @@ private fun StudioScreen(
                         frames.none { it.position == candidate }
                     }
                     if (next != null) {
-                        frames.add(IslandKeyframe(next, 1f, 0f))
-                        frames.sortBy { it.position }
+                        onStyleChange(style.copy(frames = (frames + IslandKeyframe(next, 1f, 0f)).sortedBy { it.position }))
                         selectedFrame = next
                     }
                 }, contentPadding = PaddingValues(horizontal = 5.dp)) {
@@ -416,12 +408,12 @@ private fun StudioScreen(
             SliderSetting("Frame scale", selected.scale, 0.8f..1.2f,
                 "${(selected.scale * 100).toInt()}%") { value ->
                 val index = frames.indexOfFirst { it.position == selectedFrame }
-                if (index >= 0) frames[index] = frames[index].copy(scale = value)
+                if (index >= 0) onStyleChange(style.copy(frames = frames.toMutableList().also { it[index] = it[index].copy(scale = value) }))
             }
             SliderSetting("Frame blur", selected.blur, 0f..12f,
                 "${selected.blur.toInt()} dp") { value ->
                 val index = frames.indexOfFirst { it.position == selectedFrame }
-                if (index >= 0) frames[index] = frames[index].copy(blur = value)
+                if (index >= 0) onStyleChange(style.copy(frames = frames.toMutableList().also { it[index] = it[index].copy(blur = value) }))
             }
             Text("Frame at ${selectedFrame}% · ${frames.size} keyframes. Play to interpolate scale and blur between every marker.",
                 color = Muted, fontSize = 10.sp, lineHeight = 15.sp)
