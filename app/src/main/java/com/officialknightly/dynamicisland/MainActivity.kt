@@ -373,6 +373,19 @@ private fun StudioScreen(
             }
         }
 
+        EditorCard("ISLAND BACKGROUND", "Choose a base color for the floating pill.") {
+            val backgrounds = listOf("#090B10", "#182033", "#251B35", "#102B28", "#342020", "#303030")
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                backgrounds.forEach { hex ->
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(uiColor(hex))
+                        .border(if (style.backgroundHex == hex) 3.dp else 1.dp,
+                            if (style.backgroundHex == hex) Lime else Color.White.copy(alpha = 0.25f), CircleShape)
+                        .clickable { onStyleChange(style.copy(backgroundHex = hex)) })
+                }
+            }
+        }
+
         EditorCard("MOTION LAB", "Use keyframes to shape the animation.") {
             SliderSetting("Motion blur", style.motionBlurDp.toFloat(), 0f..12f,
                 "${style.motionBlurDp} dp") {
